@@ -47,11 +47,10 @@ jobs:
             fi
           done
           if [ -n "$missing" ]; then
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Production deployment skipped. Configure these repository secrets to enable it:${missing}"
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "::error::Production deployment requires these repository secrets:${missing}"
+            exit 1
           fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
       - name: Deploy signaling and web apps
         if: steps.deployment-config.outputs.configured == 'true'
         env:

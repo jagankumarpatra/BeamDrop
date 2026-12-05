@@ -17,4 +17,13 @@ cd "$web_dir"
 npx vercel@latest link --yes --project="$VERCEL_PROJECT_ID" --token="$VERCEL_TOKEN" --scope="$VERCEL_ORG_ID"
 npx vercel@latest pull --yes --environment=production --token="$VERCEL_TOKEN" --scope="$VERCEL_ORG_ID"
 npx vercel@latest build --prod --token="$VERCEL_TOKEN"
-npx vercel@latest deploy --prebuilt --prod --token="$VERCEL_TOKEN"
+deployment_output="$(npx vercel@latest deploy --prebuilt --prod --yes --token="$VERCEL_TOKEN")"
+printf '%s\n' "$deployment_output"
+
+production_url="$(printf '%s\n' "$deployment_output" | grep -Eo 'https://[[:alnum:].-]+\.vercel\.app' | tail -n 1 || true)"
+if [[ -n "$production_url" ]]; then
+  printf 'Production URL: %s\n' "$production_url"
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    printf '## Production deployment\n\nFrontend: [%s](%s)\n' "$production_url" "$production_url" >> "$GITHUB_STEP_SUMMARY"
+  fi
+fi

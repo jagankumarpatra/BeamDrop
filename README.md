@@ -91,6 +91,6 @@ Add these repository **Actions secrets** before merging to the deployment branch
 - `VERCEL_PROJECT_ID`: the Vercel project ID for the `apps/web` app.
 - `RENDER_DEPLOY_HOOK_URL`: a deploy hook URL for the `beamdrop-signaling` Render service.
 
-Configure the Vercel project root as `apps/web`, set its production `NEXT_PUBLIC_SIGNALING_URL` to the Render WebSocket endpoint (`wss://.../ws`), and set the Render `WEB_ORIGIN` to the production frontend origin. If any secret is missing, Actions reports a warning and skips deployment until all four are configured.
+Configure the Vercel project root as `apps/web`, set its production `NEXT_PUBLIC_SIGNALING_URL` to the Render WebSocket endpoint (`wss://.../ws`), and set the Render `WEB_ORIGIN` to the production frontend origin. The deployment job fails instead of reporting success if any required secret is missing. On successful deployment, the Vercel production URL is added to the Actions run summary; subsequent pushes update that same production URL.
 
 The same deployment steps are available locally with `bash deploy.sh` from the repository root after exporting the four secrets above. The script links the Vercel project, triggers the Render deploy hook, and builds and deploys the frontend.
