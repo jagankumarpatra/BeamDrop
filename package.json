@@ -1,0 +1,13 @@
+{
+  "name": "beamdrop-prototype",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": ["apps/signaling", "apps/web"],
+  "scripts": {
+    "dev": "concurrently -k -n SIGNALING,WEB -c blue,green \"npm run dev -w @beamdrop/signaling\" \"npm run dev -w @beamdrop/web\"",
+    "build": "npm run build -w @beamdrop/signaling && npm run build -w @beamdrop/web",
+    "typecheck": "npm run typecheck -w @beamdrop/signaling && npm run typecheck -w @beamdrop/web",
+    "lint": "npm run lint -w @beamdrop/web"
+  },
+  "devDependencies": { "concurrently": "^9.1.2", "typescript": "^5.7.3" }
+}

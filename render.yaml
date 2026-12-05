@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: beamdrop-signaling
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build -w @beamdrop/signaling
+    startCommand: npm run start -w @beamdrop/signaling
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      - key: IP_HASH_SALT
+        generateValue: true
+      - key: WEB_ORIGIN
+        sync: false
