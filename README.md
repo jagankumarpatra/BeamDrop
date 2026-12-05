@@ -75,22 +75,12 @@ npm run build
 
 ## Deployment outline
 
-- Frontend: deploy `apps/web` as a Next.js app to Vercel. Set `NEXT_PUBLIC_SIGNALING_URL` to the deployed signaling WebSocket URL (`wss://.../ws`).
+- Frontend: GitHub Actions builds a static Next.js export and publishes it to GitHub Pages at `https://jagankumarpatra.github.io/BeamDrop/`. In repository settings, set Pages' build and deployment source to **GitHub Actions**.
 - Signaling: deploy `apps/signaling` as a Node web service to Render. Build command: `npm install && npm run build -w @beamdrop/signaling`; start command: `npm run start -w @beamdrop/signaling`. Set `PORT` (Render supplies it), `IP_HASH_SALT`, and `WEB_ORIGIN`.
+- Set the repository Actions variable `NEXT_PUBLIC_SIGNALING_URL` to the signaling WebSocket URL (`wss://.../ws`) so the static frontend connects to the deployed service.
 - Use HTTPS/WSS in deployment. Add TURN before claiming broad cross-network reliability.
 - Current in-memory room state means use a single signaling instance; multiple instances require Redis-backed shared state and pub/sub.
 
 ## CI
 
-GitHub Actions typechecks and builds on pushes and pull requests. After verification, pushes to `main` or `master` trigger production deployments: Render's deploy hook redeploys the signaling service, and the Vercel CLI builds and deploys `apps/web`.
-
-Add these repository **Actions secrets** before merging to the deployment branch:
-
-- `VERCEL_TOKEN`: a Vercel access token.
-- `VERCEL_ORG_ID`: the Vercel team or account ID.
-- `VERCEL_PROJECT_ID`: the Vercel project ID for the `apps/web` app.
-- `RENDER_DEPLOY_HOOK_URL`: a deploy hook URL for the `beamdrop-signaling` Render service.
-
-Configure the Vercel project root as `apps/web`, set its production `NEXT_PUBLIC_SIGNALING_URL` to the Render WebSocket endpoint (`wss://.../ws`), and set the Render `WEB_ORIGIN` to the production frontend origin. The deployment job fails instead of reporting success if any required secret is missing. On successful deployment, the Vercel production URL is added to the Actions run summary; subsequent pushes update that same production URL.
-
-The same deployment steps are available locally with `bash deploy.sh` from the repository root after exporting the four secrets above. The script links the Vercel project, triggers the Render deploy hook, and builds and deploys the frontend.
+GitHub Actions typechecks the project and builds the static site on pushes and pull requests. Successful pushes to `main` publish the Pages artifact; the production Pages URL remains stable across later pushes. GitHub Pages hosts the frontend only—the WebSocket signaling service must be deployed separately.

@@ -7,6 +7,7 @@ type Device = { peerId: string; deviceName: string; deviceType: 'mobile' | 'desk
 type Progress = { name: string; percent: number; speed: string; status: string; detail?: string };
 type Wire = { type: string; [key: string]: any };
 const SIGNAL_URL = process.env.NEXT_PUBLIC_SIGNALING_URL || 'ws://localhost:4001/ws';
+const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH || '';
 const CHUNK = 65_516; // 16-byte file UUID + 4-byte chunk index + payload = 64 KiB maximum frame
 const HIGH_WATER = 4 * 1024 * 1024;
 
@@ -40,7 +41,7 @@ export default function Home() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const roomRef = useRef('');
 
-  useEffect(() => { const guessed = guessDevice(); setDeviceName(`${guessed.os} ${guessed.type === 'mobile' ? 'Phone' : 'Device'}`); const params = new URLSearchParams(window.location.search); const shared = [params.get('sharedTitle'), params.get('sharedText'), params.get('sharedUrl')].filter(Boolean).join('\n'); if (shared) setClipboardText(shared); if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => undefined); try { const request = indexedDB.open('beamdrop-share', 1); request.onupgradeneeded = () => request.result.createObjectStore('shared', { keyPath: 'id', autoIncrement: true }); request.onsuccess = () => { const db = request.result; const tx = db.transaction('shared', 'readonly'); const get = tx.objectStore('shared').getAll(); get.onsuccess = () => { const records = get.result as Array<{ file: File }>; if (records?.length) { setFiles(records.map(r => r.file)); const clear = db.transaction('shared', 'readwrite'); clear.objectStore('shared').clear(); } }; }; } catch { /* share target unavailable in this browser */ } }, []);
+  useEffect(() => { const guessed = guessDevice(); setDeviceName(`${guessed.os} ${guessed.type === 'mobile' ? 'Phone' : 'Device'}`); const params = new URLSearchParams(window.location.search); const shared = [params.get('sharedTitle'), params.get('sharedText'), params.get('sharedUrl')].filter(Boolean).join('\n'); if (shared) setClipboardText(shared); if ('serviceWorker' in navigator) navigator.serviceWorker.register(`${BASE_PATH}/sw.js`).catch(() => undefined); try { const request = indexedDB.open('beamdrop-share', 1); request.onupgradeneeded = () => request.result.createObjectStore('shared', { keyPath: 'id', autoIncrement: true }); request.onsuccess = () => { const db = request.result; const tx = db.transaction('shared', 'readonly'); const get = tx.objectStore('shared').getAll(); get.onsuccess = () => { const records = get.result as Array<{ file: File }>; if (records?.length) { setFiles(records.map(r => r.file)); const clear = db.transaction('shared', 'readwrite'); clear.objectStore('shared').clear(); } }; }; } catch { /* share target unavailable in this browser */ } }, []);
   const sendWs = useCallback((data: Wire) => { const ws = wsRef.current; if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data)); }, []);
 
   const connect = useCallback(() => {
@@ -180,7 +181,7 @@ export default function Home() {
 
   return <main className="shell">
     <header className="topbar">
-      <a className="brand" href="/" aria-label="BeamDrop home"><span className="brand-mark">B</span><span className="brand-copy"><strong>beamdrop</strong><small>PRIVATE FILE TRANSFER</small></span></a>
+      <a className="brand" href={`${BASE_PATH}/`} aria-label="BeamDrop home"><span className="brand-mark">B</span><span className="brand-copy"><strong>beamdrop</strong><small>PRIVATE FILE TRANSFER</small></span></a>
       <div className={`status-dot ${connection.includes('Connected') ? 'on' : ''}`} aria-live="polite"><span className="status-indicator"/>{connection}</div>
     </header>
     <section className="hero">

@@ -1,9 +1,10 @@
 const CACHE = 'beamdrop-shell-v1';
+const BASE_PATH = new URL(self.registration.scope).pathname.replace(/\/$/, '');
 self.addEventListener('install', event => { self.skipWaiting(); });
 self.addEventListener('activate', event => { event.waitUntil(self.clients.claim()); });
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
-  if (event.request.method === 'POST' && url.pathname.startsWith('/share-target')) {
+  if (event.request.method === 'POST' && url.pathname.startsWith(`${BASE_PATH}/share-target`)) {
     event.respondWith((async () => {
       const form = await event.request.formData();
       const files = form.getAll('files').filter(item => item instanceof File && item.size > 0);
@@ -23,7 +24,7 @@ self.addEventListener('fetch', event => {
       if (typeof title === 'string' && title) params.set('sharedTitle', title);
       if (typeof text === 'string' && text) params.set('sharedText', text);
       if (typeof sharedUrl === 'string' && sharedUrl) params.set('sharedUrl', sharedUrl);
-      return Response.redirect('/' + (params.size ? '?' + params.toString() : ''), 303);
+      return Response.redirect(`${BASE_PATH}/${params.size ? '?' + params.toString() : ''}`, 303);
     })());
   }
 });
