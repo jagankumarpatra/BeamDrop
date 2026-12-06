@@ -7,11 +7,20 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { z } from 'zod';
 
 const PORT = Number(process.env.PORT ?? 4001);
+const allowedOrigins = process.env.WEB_ORIGIN?.split(',').map(origin => origin.trim()).filter(Boolean) ?? [];
 const app = express();
-app.use(cors({ origin: process.env.WEB_ORIGIN?.split(',') ?? true }));
+app.use(cors({ origin: allowedOrigins.length ? allowedOrigins : true }));
 app.get('/health', (_req, res) => res.json({ ok: true, service: 'beamdrop-signaling' }));
 const server = createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 256 * 1024 });
+const wss = new WebSocketServer({
+  server,
+  path: '/ws',
+  maxPayload: 256 * 1024,
+  verifyClient: ({ origin }, callback) => {
+    const allowed = allowedOrigins.length === 0 || allowedOrigins.includes(origin);
+    callback(allowed, allowed ? undefined : 403, allowed ? undefined : 'Origin not allowed');
+  },
+});
 
 type Peer = { id: string; name: string; deviceType: 'mobile' | 'desktop'; os: string; ws: WebSocket; rooms: Set<string>; ipHash: string; joinedAt: number };
 const peers = new Map<string, Peer>();

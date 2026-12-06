@@ -52,7 +52,7 @@ The signaling health endpoint is `http://localhost:4001/health`.
 
 1. Run signaling + frontend on your PC.
 2. First validate locally using two browser profiles/tabs on the same PC at `http://localhost:3000`. Create a room in one and join from the other.
-3. For a phone-to-PC test, use an HTTPS frontend and WSS signaling URL. WebRTC/PWA APIs can be restricted on a phone when served from a plain `http://192.168.x.x` LAN address. Deploy the frontend to Vercel and signaling to Render, then open the HTTPS URL on both devices.
+3. For a phone-to-PC test, use an HTTPS frontend and WSS signaling URL. WebRTC/PWA APIs can be restricted on a phone when served from a plain `http://192.168.x.x` LAN address. Deploy the frontend to GitHub Pages and signaling to Render, then open the HTTPS URL on both devices.
 4. If you are experimenting with LAN access, set `NEXT_PUBLIC_SIGNALING_URL=ws://192.168.x.x:4001/ws` before starting/building and use the PC's LAN IP; this alone does not guarantee WebRTC will be available on a non-secure HTTP origin.
 5. On one device, connect and create a room. On the other, connect and join the displayed six-digit code. Select the other device, wait for the data channel to connect, choose a file and send. Accept on the receiver.
 
@@ -76,7 +76,7 @@ npm run build
 ## Deployment outline
 
 - Frontend: GitHub Actions builds a static Next.js export and publishes it to GitHub Pages at `https://jagankumarpatra.github.io/BeamDrop/`. In repository settings, set Pages' build and deployment source to **GitHub Actions**.
-- Signaling: deploy `apps/signaling` as a Node web service to Render. Build command: `npm install && npm run build -w @beamdrop/signaling`; start command: `npm run start -w @beamdrop/signaling`. Set `PORT` (Render supplies it), `IP_HASH_SALT`, and `WEB_ORIGIN`.
+- Signaling: deploy `apps/signaling` as a Node web service to Render. Build command: `npm install && npm run build -w @beamdrop/signaling`; start command: `npm run start -w @beamdrop/signaling`. Set `PORT` (Render supplies it), `IP_HASH_SALT`, and `WEB_ORIGIN` to `https://jagankumarpatra.github.io` so the Pages frontend can connect.
 - Set the repository Actions variable `NEXT_PUBLIC_SIGNALING_URL` to the signaling WebSocket URL (`wss://.../ws`) so the static frontend connects to the deployed service.
 - Use HTTPS/WSS in deployment. Add TURN before claiming broad cross-network reliability.
 - Current in-memory room state means use a single signaling instance; multiple instances require Redis-backed shared state and pub/sub.

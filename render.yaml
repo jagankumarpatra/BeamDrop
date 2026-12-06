@@ -12,4 +12,4 @@ services:
       - key: IP_HASH_SALT
         generateValue: true
       - key: WEB_ORIGIN
-        sync: false
+        value: https://jagankumarpatra.github.io
