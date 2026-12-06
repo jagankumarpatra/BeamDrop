@@ -39,7 +39,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .brand-copy { display: flex; flex-direction: column; gap: 2px; }
 .brand-copy strong { font-size: 16px; font-weight: 800; letter-spacing: -.055em; }
 .brand-copy small { color: #78838a; font: 9px var(--mono); letter-spacing: .13em; }
-.status-dot { display: inline-flex; align-items: center; gap: 9px; max-width: min(340px, 60%); overflow: hidden; border: 1px solid var(--line); border-radius: 99px; padding: 9px 13px; color: #9da8ad; font: 10px var(--mono); white-space: nowrap; text-overflow: ellipsis; }
+.status-dot { display: inline-flex; align-items: center; gap: 9px; max-width: min(340px, 60%); overflow: hidden; border: 1px solid var(--line); border-radius: 99px; padding: 9px 13px; color: #9da8ad; font: 10px var(--mono); white-space: nowrap; text-overflow: ellipsis; transition: border-color .25s, color .25s, background .25s; }
 .status-indicator, .selected-dot { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: #647078; }
 .status-dot.on { border-color: #3a4b30; color: var(--accent); background: #c3f56a08; }
 .status-dot.on .status-indicator, .selected-dot { background: var(--accent); box-shadow: 0 0 12px #c3f56a80; }
@@ -72,7 +72,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .workspace-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 16px; padding-top: 17px; }
 .workspace-column { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .panel { min-width: 0; padding: 25px; border: 1px solid var(--line); border-radius: 17px; background: linear-gradient(145deg, #141a20ed, #10151aeb); box-shadow: 0 16px 55px #00000017; animation: rise-in .65s both; transition: border-color .2s, transform .2s; }
-.panel:hover { border-color: #354039; }
+.panel:hover { transform: translateY(-2px); border-color: #354039; }
 .workspace-column:nth-child(1) .panel:nth-child(2) { animation-delay: .08s; }
 .workspace-column:nth-child(2) .panel:nth-child(1) { animation-delay: .12s; }
 .workspace-column:nth-child(2) .panel:nth-child(2) { animation-delay: .18s; }
@@ -130,6 +130,7 @@ input:focus, textarea:focus { border-color: #88a55c; background: #101710; box-sh
 .selected-note { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: #a4afa5; font-size: 10px; line-height: 1.5; }
 .dropzone { width: 100%; min-height: 183px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; overflow: hidden; border: 1px dashed #485344; border-radius: 12px; background: radial-gradient(ellipse at 50% 12%, #c3f56a0a, transparent 62%), #0c1114; color: var(--text); cursor: pointer; transition: border-color .2s, background .2s, transform .2s; }
 .dropzone:hover { transform: translateY(-1px); border-color: #9ab86d; background-color: #121915; }
+.dropzone.dragging { transform: scale(1.015); border-color: var(--accent); border-style: solid; background-color: #172019; box-shadow: inset 0 0 30px #c3f56a12, 0 0 22px #c3f56a12; }
 .upload-icon { width: 39px; height: 39px; display: grid; place-items: center; margin-bottom: 2px; border: 1px solid #3f4d36; border-radius: 12px; background: #1b261a; color: var(--accent); }
 .upload-icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.6; }
 .dropzone strong { max-width: 88%; overflow: hidden; color: #e4eae1; font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
@@ -137,12 +138,23 @@ input:focus, textarea:focus { border-color: #88a55c; background: #101710; box-sh
 .dropzone .dropzone-browse { margin-top: 1px; color: var(--accent); font: 8px var(--mono); letter-spacing: .08em; }
 .action-row { margin-top: 11px; }
 .send-button { flex: 1; }
-.progress-card { margin-top: 14px; padding: 13px; border: 1px solid #2b3537; border-radius: 10px; background: #0c1114; }
+.progress-card { margin-top: 14px; padding: 13px; border: 1px solid #2b3537; border-radius: 10px; background: #0c1114; animation: transfer-card-in .28s ease-out both; transition: border-color .25s, background .25s, box-shadow .25s; }
+.progress-card[data-state="active"] { border-color: #536345; background: linear-gradient(135deg, #121a14, #0c1114 72%); box-shadow: 0 0 22px #c3f56a08; }
+.progress-card[data-state="success"] { border-color: #506943; background: linear-gradient(135deg, #162017, #0c1114 72%); }
+.progress-card[data-state="error"] { border-color: #70434a; background: linear-gradient(135deg, #201719, #0c1114 72%); }
 .progress-top, .progress-bottom { display: flex; justify-content: space-between; gap: 12px; font-size: 10px; }
+.progress-file { min-width: 0; display: flex; align-items: center; gap: 8px; }
 .progress-top strong { overflow: hidden; color: #e5ebe3; text-overflow: ellipsis; white-space: nowrap; }
 .progress-top span { flex: 0 0 auto; color: var(--accent); font: 10px var(--mono); }
+.progress-mark { width: 20px; height: 20px; flex: 0 0 auto; display: grid; place-items: center; border: 1px solid #45513c; border-radius: 50%; color: var(--accent); background: #1a2418; font: 11px var(--mono); }
+.progress-card[data-state="active"] .progress-mark { animation: status-pulse 1.8s ease-in-out infinite; }
+.progress-card[data-state="success"] .progress-mark { border-color: #5b7647; background: #23321d; animation: status-pop .35s ease-out; }
+.progress-card[data-state="error"] .progress-mark { border-color: #70434a; color: #ffb1a3; background: #2b1b1e; }
 .progress-track { height: 4px; overflow: hidden; margin: 11px 0 9px; border-radius: 6px; background: #29312d; }
-.progress-track span { height: 100%; display: block; border-radius: inherit; background: linear-gradient(90deg, #91c44c, #d7ff8b); box-shadow: 0 0 12px #c3f56a45; transition: width .2s; }
+.progress-track span { position: relative; height: 100%; display: block; overflow: hidden; border-radius: inherit; background: linear-gradient(90deg, #91c44c, #d7ff8b); box-shadow: 0 0 12px #c3f56a45; transition: width .35s cubic-bezier(.22, 1, .36, 1); }
+.progress-card[data-state="active"] .progress-track span::after { position: absolute; inset: 0; content: ""; background: linear-gradient(90deg, transparent, #ffffff85, transparent); animation: progress-shimmer 1.4s ease-in-out infinite; }
+.progress-card[data-state="success"] .progress-track span { background: linear-gradient(90deg, #a5d866, #e0ff9a); }
+.progress-card[data-state="error"] .progress-track span { background: linear-gradient(90deg, #ad5c58, #e8907f); box-shadow: 0 0 12px #e8907f30; }
 .progress-bottom { color: #8d9990; font-size: 9px; line-height: 1.5; }
 .progress-bottom span:first-child { min-width: 0; }
 .progress-bottom span:last-child { flex: 0 0 auto; font-family: var(--mono); }
@@ -168,6 +180,10 @@ footer i { width: 3px; height: 3px; border-radius: 50%; background: var(--accent
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes orbit-turn { to { transform: rotate(360deg); } }
 @keyframes radar-pulse { 0% { opacity: .8; transform: scale(.88); } 75%, 100% { opacity: 0; transform: scale(1.2); } }
+@keyframes transfer-card-in { from { opacity: 0; transform: translateY(7px) scale(.99); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes progress-shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+@keyframes status-pulse { 50% { box-shadow: 0 0 14px #c3f56a5c; } }
+@keyframes status-pop { 0% { transform: scale(.7); } 70% { transform: scale(1.16); } 100% { transform: scale(1); } }
 
 @media (min-width: 1440px) { .shell { width: min(1200px, calc(100% - 96px)); } }
 @media (max-width: 850px) {

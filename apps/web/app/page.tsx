@@ -6,6 +6,8 @@ import { sha256 } from '@noble/hashes/sha256';
 type Device = { peerId: string; deviceName: string; deviceType: 'mobile' | 'desktop'; os: string };
 type Progress = { name: string; percent: number; speed: string; status: string; detail?: string };
 type Wire = { type: string; [key: string]: any };
+type SaveFileHandle = { createWritable: () => Promise<{ write: (data: Blob) => Promise<void>; close: () => Promise<void> }> };
+type SavePickerWindow = Window & { showSaveFilePicker?: (options: { suggestedName: string }) => Promise<SaveFileHandle> };
 const SIGNAL_URL = process.env.NEXT_PUBLIC_SIGNALING_URL || 'ws://localhost:4001/ws';
 const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH || '';
 const CHUNK = 65_516; // 16-byte file UUID + 4-byte chunk index + payload = 64 KiB maximum frame
@@ -29,15 +31,18 @@ export default function Home() {
   const [activeRoom, setActiveRoom] = useState('');
   const [selectedPeer, setSelectedPeer] = useState('');
   const [files, setFiles] = useState<File[]>([]);
+  const [isDragging, setIsDragging] = useState(false);
   const [clipboardText, setClipboardText] = useState('');
   const [progress, setProgress] = useState<Progress | null>(null);
   const [incoming, setIncoming] = useState<{ peerId: string; name: string; size: number; mime: string } | null>(null);
   const [error, setError] = useState('');
+  const [isAccepting, setIsAccepting] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
   const peersRef = useRef(new Map<string, RTCPeerConnection>());
   const pendingIceRef = useRef(new Map<string, RTCIceCandidateInit[]>());
   const channelsRef = useRef(new Map<string, RTCDataChannel>());
-  const incomingRef = useRef<{ fileName: string; fileSize: number; mime: string; chunks: BlobPart[]; received: number; hash: ReturnType<typeof sha256.create>; started: number; fileId: string; peerId: string } | null>(null);
+  const incomingRef = useRef<{ fileName: string; fileSize: number; mime: string; chunks: BlobPart[]; received: number; hash: ReturnType<typeof sha256.create>; started: number; lastProgressUpdate: number; fileId: string; peerId: string } | null>(null);
+  const saveHandleRef = useRef<SaveFileHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const roomRef = useRef('');
 
@@ -85,20 +90,35 @@ export default function Home() {
         if (msg.type === 'TRANSFER_OFFER') setIncoming({ peerId, name: msg.name, size: msg.size, mime: msg.mime || 'application/octet-stream' });
         if (msg.type === 'TRANSFER_ACCEPT') { setProgress({ name: msg.name, percent: 0, speed: 'Preparing…', status: 'Sending' }); }
         if (msg.type === 'TRANSFER_DECLINE') setProgress({ name: msg.name || 'File', percent: 0, speed: '', status: 'Declined' });
-        if (msg.type === 'FILE_START') incomingRef.current = { fileName: msg.name, fileSize: msg.size, mime: msg.mime, chunks: [], received: 0, hash: sha256.create(), started: Date.now(), fileId: msg.fileId, peerId };
+        if (msg.type === 'TRANSFER_ERROR') {
+          const status = msg.reason === 'checksum' ? 'Receiver verification failed' : 'Receiver could not save file';
+          setProgress({ name: msg.name || 'File', percent: 100, speed: '', status });
+          setError(status);
+        }
+        if (msg.type === 'FILE_START') incomingRef.current = { fileName: msg.name, fileSize: msg.size, mime: msg.mime, chunks: [], received: 0, hash: sha256.create(), started: Date.now(), lastProgressUpdate: 0, fileId: msg.fileId, peerId };
         if (msg.type === 'FILE_END') await finishReceive(msg.sha256);
-        if (msg.type === 'TRANSFER_DONE') setProgress({ name: msg.name, percent: 100, speed: '', status: 'Sent successfully' });
+        if (msg.type === 'TRANSFER_DONE') setProgress({ name: msg.name, percent: 100, speed: '', status: 'Sent successfully', detail: 'Receiver verified the file' });
         if (msg.type === 'CLIPBOARD_BEAM') { setClipboardText(msg.text); }
-        if (msg.type === 'CANCEL') { incomingRef.current = null; setIncoming(null); setProgress({ name: msg.name || 'Transfer', percent: 0, speed: '', status: 'Cancelled' }); channel.close(); }
+        if (msg.type === 'CANCEL') { incomingRef.current = null; saveHandleRef.current = null; setIncoming(null); setProgress({ name: msg.name || 'Transfer', percent: 0, speed: '', status: 'Cancelled' }); channel.close(); }
       } else if (event.data instanceof ArrayBuffer) {
         const state = incomingRef.current; if (!state) return;
         const frame = new DataView(event.data); const frameFileId = uuidFromFrame(new Uint8Array(event.data, 0, 16)); if (frameFileId !== state.fileId) { setError('Received a chunk for an unexpected file.'); return; } const chunkIndex = frame.getUint32(16); const bytes = new Uint8Array(event.data, 20);
         state.chunks[chunkIndex] = new Blob([bytes]); state.received += bytes.byteLength; state.hash.update(bytes);
-        const elapsed = Math.max((Date.now() - state.started) / 1000, 0.1); const percent = Math.min(99, state.received / state.fileSize * 100);
-        setProgress({ name: state.fileName, percent, speed: `${prettyBytes(state.received / elapsed)}/s`, status: 'Receiving', detail: `${prettyBytes(state.received)} / ${prettyBytes(state.fileSize)}` });
+        const now = Date.now();
+        if (now - state.lastProgressUpdate >= 100 || state.received >= state.fileSize) {
+          state.lastProgressUpdate = now;
+          const elapsed = Math.max((now - state.started) / 1000, 0.1); const percent = Math.min(99, state.received / state.fileSize * 100);
+          setProgress({ name: state.fileName, percent, speed: `${prettyBytes(state.received / elapsed)}/s`, status: 'Receiving', detail: `${prettyBytes(state.received)} / ${prettyBytes(state.fileSize)}` });
+        }
       }
     };
-    channel.onclose = () => { channelsRef.current.delete(peerId); };
+    channel.onclose = () => {
+      channelsRef.current.delete(peerId);
+      if (incomingRef.current?.peerId === peerId) { incomingRef.current = null; saveHandleRef.current = null; }
+      setProgress(previous => previous && getTransferState(previous.status) === 'active'
+        ? { ...previous, speed: '', status: 'Transfer interrupted' }
+        : previous);
+    };
   }, []);
 
   const handleSignal = useCallback(async (msg: Wire) => {
@@ -119,12 +139,29 @@ export default function Home() {
   const createRoom = () => { connect(); const wait = () => { if (wsRef.current?.readyState === WebSocket.OPEN) sendWs({ type: 'CREATE_ROOM' }); else window.setTimeout(wait, 200); }; wait(); };
   const joinRoom = () => { if (!/^\d{6}$/.test(roomCode)) { setError('Enter a six-digit room code.'); return; } connect(); const wait = () => { if (wsRef.current?.readyState === WebSocket.OPEN) sendWs({ type: 'JOIN_ROOM', roomCode }); else window.setTimeout(wait, 200); }; wait(); };
 
-  const acceptTransfer = () => {
-    if (!incoming) return; const channel = channelsRef.current.get(incoming.peerId); if (!channel) return;
-    channel.send(JSON.stringify({ type: 'TRANSFER_ACCEPT', name: incoming.name }));
-    setProgress({ name: incoming.name, percent: 0, speed: '', status: 'Receiving', detail: prettyBytes(incoming.size) }); setIncoming(null);
+  const acceptTransfer = async () => {
+    if (!incoming || isAccepting) return;
+    setIsAccepting(true);
+    const channel = channelsRef.current.get(incoming.peerId);
+    try {
+      if (!channel || channel.readyState !== 'open') throw new Error('The sender disconnected before the transfer could start.');
+      const picker = (window as SavePickerWindow).showSaveFilePicker;
+      if (picker) {
+        saveHandleRef.current = await picker({ suggestedName: incoming.name });
+      }
+      channel.send(JSON.stringify({ type: 'TRANSFER_ACCEPT', name: incoming.name }));
+      setProgress({ name: incoming.name, percent: 0, speed: '', status: 'Receiving', detail: prettyBytes(incoming.size) });
+      setIncoming(null);
+    } catch (e) {
+      saveHandleRef.current = null;
+      if (!(e instanceof Error && e.name === 'AbortError')) {
+        setError(`Could not accept the transfer: ${e instanceof Error ? e.message : 'unknown error'}`);
+      }
+    } finally {
+      setIsAccepting(false);
+    }
   };
-  const declineTransfer = () => { if (incoming) channelsRef.current.get(incoming.peerId)?.send(JSON.stringify({ type: 'TRANSFER_DECLINE', name: incoming.name })); setIncoming(null); };
+  const declineTransfer = () => { if (incoming) channelsRef.current.get(incoming.peerId)?.send(JSON.stringify({ type: 'TRANSFER_DECLINE', name: incoming.name })); saveHandleRef.current = null; setIncoming(null); };
 
   const sendFiles = async () => {
     if (!selectedPeer || !files.length) { setError('Connect to a device and choose a file first.'); return; }
@@ -142,7 +179,7 @@ export default function Home() {
 
   const streamFile = async (file: File, channel: RTCDataChannel) => {
     const fileId = crypto.randomUUID(); channel.send(JSON.stringify({ type: 'FILE_START', fileId, name: file.name, size: file.size, mime: file.type || 'application/octet-stream' }));
-    let offset = 0; let index = 0; let sent = 0; const hash = sha256.create(); const start = Date.now();
+    let offset = 0; let index = 0; let sent = 0; let lastProgressUpdate = 0; const hash = sha256.create(); const start = Date.now();
     channel.bufferedAmountLowThreshold = 1024 * 1024;
     while (offset < file.size) {
       if (channel.readyState !== 'open') throw new Error('Connection closed during transfer.');
@@ -150,34 +187,78 @@ export default function Home() {
       const bytes = new Uint8Array(await file.slice(offset, offset + CHUNK).arrayBuffer()); hash.update(bytes);
       const frame = new ArrayBuffer(bytes.byteLength + 20); const frameBytes = new Uint8Array(frame); frameBytes.set(uuidToBytes(fileId), 0); new DataView(frame).setUint32(16, index++); frameBytes.set(bytes, 20); channel.send(frame);
       offset += bytes.byteLength; sent += bytes.byteLength;
-      const elapsed = Math.max((Date.now() - start) / 1000, 0.1);
-      setProgress({ name: file.name, percent: sent / file.size * 100, speed: `${prettyBytes(sent / elapsed)}/s`, status: 'Sending', detail: `${prettyBytes(sent)} / ${prettyBytes(file.size)}` });
+      const now = Date.now();
+      if (now - lastProgressUpdate >= 100 || sent === file.size) {
+        lastProgressUpdate = now;
+        const elapsed = Math.max((now - start) / 1000, 0.1);
+        setProgress({ name: file.name, percent: sent / file.size * 100, speed: `${prettyBytes(sent / elapsed)}/s`, status: 'Sending', detail: `${prettyBytes(sent)} / ${prettyBytes(file.size)}` });
+      }
     }
     channel.send(JSON.stringify({ type: 'FILE_END', sha256: BufferHex(hash.digest()), name: file.name }));
-    setProgress({ name: file.name, percent: 100, speed: '', status: 'Sent • verifying on receiver' });
+    setProgress({ name: file.name, percent: 99, speed: '', status: 'Waiting for receiver verification' });
   };
 
   const finishReceive = async (expectedHash: string) => {
     const state = incomingRef.current; if (!state) return;
     const actual = BufferHex(state.hash.digest());
-    if (actual !== expectedHash) { setProgress({ name: state.fileName, percent: 100, speed: '', status: 'Checksum failed', detail: 'Received bytes did not match sender checksum.' }); incomingRef.current = null; return; }
+    if (actual !== expectedHash) {
+      setProgress({ name: state.fileName, percent: 100, speed: '', status: 'Checksum failed', detail: 'Received bytes did not match sender checksum.' });
+      saveHandleRef.current = null;
+      incomingRef.current = null;
+      const channel = channelsRef.current.get(state.peerId);
+      if (channel?.readyState === 'open') {
+        try {
+          channel.send(JSON.stringify({ type: 'TRANSFER_ERROR', name: state.fileName, reason: 'checksum' }));
+        } catch {
+          setError('File verification failed and the sender could not be notified.');
+        }
+      }
+      return;
+    }
     const blob = new Blob(state.chunks, { type: state.mime });
     try {
-      // Direct-to-disk save is supported in Chromium on secure contexts. Other browsers use a Blob download.
-      const picker = (window as any).showSaveFilePicker;
-      if (picker) { const handle = await picker({ suggestedName: state.fileName }); const writable = await handle.createWritable(); await writable.write(blob); await writable.close(); }
-      else { const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = state.fileName; a.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
-      setProgress({ name: state.fileName, percent: 100, speed: '', status: 'Received • SHA-256 verified', detail: prettyBytes(state.fileSize) });
-      const doneChannel = channelsRef.current.get(state.peerId); if (doneChannel?.readyState === 'open') doneChannel.send(JSON.stringify({ type: 'TRANSFER_DONE', name: state.fileName }));
-    } catch (e) { setError(`Save failed: ${e instanceof Error ? e.message : 'unknown error'}`); }
-    incomingRef.current = null;
+      const saveHandle = saveHandleRef.current;
+      if (saveHandle) {
+        const writable = await saveHandle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        saveHandleRef.current = null;
+      } else {
+        downloadBlob(blob, state.fileName);
+      }
+      setProgress({ name: state.fileName, percent: 100, speed: '', status: 'Saved • SHA-256 verified', detail: prettyBytes(state.fileSize) });
+      const doneChannel = channelsRef.current.get(state.peerId);
+      if (doneChannel?.readyState === 'open') {
+        try {
+          doneChannel.send(JSON.stringify({ type: 'TRANSFER_DONE', name: state.fileName }));
+        } catch {
+          setError('Download started, but the sender could not be notified.');
+        }
+      }
+    } catch (e) {
+      setProgress({ name: state.fileName, percent: 100, speed: '', status: 'Save failed', detail: 'The browser could not start the download.' });
+      setError(`Save failed: ${e instanceof Error ? e.message : 'unknown error'}`);
+      saveHandleRef.current = null;
+      const channel = channelsRef.current.get(state.peerId);
+      if (channel?.readyState === 'open') {
+        try {
+          channel.send(JSON.stringify({ type: 'TRANSFER_ERROR', name: state.fileName, reason: 'save' }));
+        } catch {
+          setError('The browser could not start the download or notify the sender.');
+        }
+      }
+    } finally {
+      incomingRef.current = null;
+    }
   };
 
   const sendClipboard = () => { if (!selectedPeer || !clipboardText.trim()) return setError('Connect a device and enter text first.'); const channel = channelsRef.current.get(selectedPeer); if (channel?.readyState === 'open') channel.send(JSON.stringify({ type: 'CLIPBOARD_BEAM', text: clipboardText, timestamp: Date.now() })); else setError('Peer data channel is not open.'); };
-  const cancel = () => { const target = incomingRef.current?.peerId || selectedPeer; const channel = channelsRef.current.get(target); if (channel?.readyState === 'open') { channel.send(JSON.stringify({ type: 'CANCEL', name: progress?.name })); channel.close(); } const pc = peersRef.current.get(target); pc?.close(); peersRef.current.delete(target); channelsRef.current.delete(target); incomingRef.current = null; setIncoming(null); setProgress({ name: progress?.name || 'Transfer', percent: 0, speed: '', status: 'Cancelled' }); };
+  const cancel = () => { const target = incomingRef.current?.peerId || selectedPeer; const channel = channelsRef.current.get(target); if (channel?.readyState === 'open') { channel.send(JSON.stringify({ type: 'CANCEL', name: progress?.name })); channel.close(); } const pc = peersRef.current.get(target); pc?.close(); peersRef.current.delete(target); channelsRef.current.delete(target); incomingRef.current = null; saveHandleRef.current = null; setIncoming(null); setProgress({ name: progress?.name || 'Transfer', percent: 0, speed: '', status: 'Cancelled' }); };
 
   useEffect(() => () => { wsRef.current?.close(); peersRef.current.forEach(pc => pc.close()); }, []);
   const selectedDevice = devices.find(d => d.peerId === selectedPeer);
+  const transferState = progress ? getTransferState(progress.status) : 'idle';
+  const transferActive = transferState === 'active';
 
   return <main className="shell">
     <header className="topbar">
@@ -207,9 +288,30 @@ export default function Home() {
       <div className="workspace-column">
         <section className="panel transfer-panel">
           <div className="section-head"><div><div className="section-kicker">03 / SEND A FILE</div><h2>Drop it. Send it.</h2><p>One file, directly to your connected device.</p></div><span className="step">03</span></div>
-          <input ref={fileInputRef} className="hidden" type="file" onChange={e => setFiles(e.target.files ? Array.from(e.target.files) : [])}/><button className="dropzone" onClick={() => fileInputRef.current?.click()} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); if (e.dataTransfer.files.length) setFiles(Array.from(e.dataTransfer.files)); }} aria-label="Choose a file or drop it here"><span className="upload-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg></span><strong>{files[0]?.name || 'Choose a file or drop it here'}</strong><span>{files[0] ? prettyBytes(files[0].size) : 'Photos, videos, documents and more'}</span><span className="dropzone-browse">BROWSE FILES <span aria-hidden="true">↗</span></span></button>{files[0] && files[0].size > 512 * 1024 * 1024 && <div className="hint warning">Large file selected. This prototype buffers the received file in memory; use smaller files, especially on mobile.</div>}
-          <div className="input-row action-row"><button className="button primary send-button" disabled={!files.length || !selectedPeer} onClick={sendFiles}>Send file <span aria-hidden="true">→</span></button><button className="button danger-ghost" onClick={cancel}>Cancel</button></div>
-          {progress && <div className="progress-card"><div className="progress-top"><strong>{progress.name}</strong><span>{Math.round(progress.percent)}%</span></div><div className="progress-track"><span style={{ width: `${progress.percent}%` }}/></div><div className="progress-bottom"><span>{progress.status}{progress.detail ? ` • ${progress.detail}` : ''}</span><span>{progress.speed}</span></div></div>}
+          <input ref={fileInputRef} className="hidden" type="file" onChange={e => { setFiles(e.target.files ? Array.from(e.target.files) : []); setProgress(null); }}/>
+          <button
+            className={`dropzone ${isDragging ? 'dragging' : ''}`}
+            onClick={() => fileInputRef.current?.click()}
+            onDragOver={e => { e.preventDefault(); setIsDragging(true); }}
+            onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setIsDragging(false); }}
+            onDrop={e => { e.preventDefault(); setIsDragging(false); if (e.dataTransfer.files.length) { setFiles(Array.from(e.dataTransfer.files)); setProgress(null); } }}
+            aria-label="Choose a file or drop it here"
+          >
+            <span className="upload-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg></span>
+            <strong>{isDragging ? 'Drop to add your file' : files[0]?.name || 'Choose a file or drop it here'}</strong>
+            <span>{files[0] ? prettyBytes(files[0].size) : 'Photos, videos, documents and more'}</span>
+            <span className="dropzone-browse">BROWSE FILES <span aria-hidden="true">↗</span></span>
+          </button>
+          {files[0] && files[0].size > 512 * 1024 * 1024 && <div className="hint warning">Large file selected. This prototype buffers the received file in memory; use smaller files, especially on mobile.</div>}
+          <div className="input-row action-row"><button className="button primary send-button" disabled={!files.length || !selectedPeer || transferActive} onClick={sendFiles}>Send file <span aria-hidden="true">→</span></button><button className="button danger-ghost" disabled={!transferActive} onClick={cancel}>Cancel</button></div>
+          {progress && <div className="progress-card" data-state={transferState}>
+            <div className="progress-top">
+              <div className="progress-file"><span className="progress-mark" aria-hidden="true">{transferState === 'success' ? '✓' : transferState === 'error' ? '!' : transferState === 'active' ? '↗' : '·'}</span><strong>{progress.name}</strong></div>
+              <span>{Math.round(progress.percent)}%</span>
+            </div>
+            <div className="progress-track" role="progressbar" aria-label={`Transfer progress for ${progress.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress.percent)}><span style={{ width: `${progress.percent}%` }}/></div>
+            <div className="progress-bottom"><span><span aria-live="polite">{progress.status}</span>{progress.detail ? ` • ${progress.detail}` : ''}</span><span>{progress.speed}</span></div>
+          </div>}
           <div className="transfer-footnote"><span className="lock-icon">⌑</span> Your file travels directly between devices.</div>
         </section>
         <section className="panel clipboard-panel">
@@ -218,7 +320,7 @@ export default function Home() {
         </section>
       </div>
     </div>
-    {incoming && <div className="modal-backdrop"><div className="modal" role="dialog" aria-modal="true" aria-labelledby="incoming-title"><div className="eyebrow"><span className="eyebrow-line"/> INCOMING TRANSFER</div><h2 id="incoming-title">Ready to receive?</h2><p><strong>{incoming.name}</strong><br/>{prettyBytes(incoming.size)} <span>·</span> {incoming.mime}</p><div className="modal-actions"><button className="button secondary" onClick={declineTransfer}>Decline</button><button className="button primary" onClick={acceptTransfer}>Accept file <span aria-hidden="true">↗</span></button></div></div></div>}
+    {incoming && <div className="modal-backdrop"><div className="modal" role="dialog" aria-modal="true" aria-labelledby="incoming-title"><div className="eyebrow"><span className="eyebrow-line"/> INCOMING TRANSFER</div><h2 id="incoming-title">Ready to receive?</h2><p><strong>{incoming.name}</strong><br/>{prettyBytes(incoming.size)} <span>·</span> {incoming.mime}</p><div className="modal-actions"><button className="button secondary" disabled={isAccepting} onClick={declineTransfer}>Decline</button><button className="button primary" disabled={isAccepting} onClick={acceptTransfer}>{isAccepting ? 'Choose save location…' : 'Accept file'} <span aria-hidden="true">↗</span></button></div></div></div>}
     {error && <div className="toast error" role="alert"><span>{error}</span><button aria-label="Dismiss error" onClick={() => setError('')}>×</button></div>}
     {clipboardText && <div className="toast clipboard"><span>Clipboard text received or entered. Use “Copy to this device” to copy it.</span><button aria-label="Dismiss clipboard notice" onClick={() => setClipboardText('')}>×</button></div>}
     <footer><span>BEAMDROP <i/> PRIVATE BY DESIGN</span><span>Files are sent peer-to-peer when WebRTC connects.</span></footer>
@@ -226,6 +328,23 @@ export default function Home() {
 }
 function mergeDevices(existing: Device[], additions: Device[]) { const map = new Map(existing.map(p => [p.peerId, p])); additions.forEach(p => map.set(p.peerId, p)); return [...map.values()]; }
 function BufferHex(bytes: Uint8Array) { return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join(''); }
+function getTransferState(status: string): 'active' | 'success' | 'error' | 'idle' {
+  if (status === 'Waiting for receiver approval' || status === 'Sending' || status === 'Receiving' || status === 'Waiting for receiver verification') return 'active';
+  if (status === 'Sent successfully' || status.startsWith('Saved •') || status.startsWith('Download started')) return 'success';
+  if (status.toLowerCase().includes('failed') || status.toLowerCase().includes('could not') || status === 'Transfer interrupted') return 'error';
+  return 'idle';
+}
+function downloadBlob(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
 
 function uuidToBytes(uuid: string) { const hex = uuid.replace(/-/g, ''); const bytes = new Uint8Array(16); for (let i = 0; i < 16; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16); return bytes; }
 function uuidFromFrame(bytes: Uint8Array) { const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join(''); return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`; }
