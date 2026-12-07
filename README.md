@@ -4,7 +4,7 @@
 
 BeamDrop is a browser-based file and text sharing **prototype**. A lightweight signaling service helps devices find each other; a WebRTC data channel carries the transfer between peers.
 
-[Open BeamDrop](https://jagankumarpatra.github.io/BeamDrop/) · [Master specification (PDF)](docs/BeamDrop_Project2_Master_Specification_v1.pdf)
+**[Open the live BeamDrop app ↗](https://jagankumarpatra.github.io/BeamDrop/)** · [Master specification (PDF)](docs/BeamDrop_Project2_Master_Specification_v1.pdf)
 
 > Built to explore peer-to-peer transfer in the browser. This prototype has important network, memory and security limits described below.
 
