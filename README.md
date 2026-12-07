@@ -8,6 +8,12 @@ BeamDrop is a browser-based file and text sharing **prototype**. A lightweight s
 
 > Built to explore peer-to-peer transfer in the browser. This prototype has important network, memory and security limits described below.
 
+## Product preview
+
+![BeamDrop interface walkthrough](docs/demo/beamdrop.gif)
+
+*Public interface overview; no actual file transfer is shown.*
+
 ## From room code to received file
 
 ```mermaid
