@@ -1,86 +1,105 @@
-# BeamDrop — end-to-end prototype
+# BeamDrop
 
-A browser-based peer-to-peer file and text sharing prototype based on the BeamDrop Project 2 specification. The frontend is Next.js + TypeScript; signaling is a Node.js + WebSocket service. Files are transferred through a WebRTC DataChannel and are not uploaded to the signaling server.
+### Two devices. One room. A direct way to share.
 
-## Current prototype scope
+BeamDrop is a browser-based file and text sharing **prototype**. A lightweight signaling service helps devices find each other; a WebRTC data channel carries the transfer between peers.
 
-- WebSocket signaling server with ephemeral peer IDs, six-digit rooms, peer presence, message validation and basic per-IP rate limiting.
-- Best-effort same-public-IP radar. This is **not** true Wi-Fi subnet discovery; public IP grouping can produce false positives. Pairing by room code is the reliable workflow.
-- WebRTC offer/answer/ICE exchange with trickle ICE buffering.
-- Single-file transfer with receiver accept/decline, 64 KiB maximum binary frames, sender backpressure, progress and SHA-256 verification.
-- Direct-to-disk save prompt where `showSaveFilePicker` is supported; Blob-download fallback elsewhere.
-- Clipboard text beam.
-- PWA manifest and Android Share Target service worker scaffold.
+[Open BeamDrop](https://jagankumarpatra.github.io/BeamDrop/) · [Master specification (PDF)](docs/BeamDrop_Project2_Master_Specification_v1.pdf)
 
-## Known prototype limitations
+> Built to explore peer-to-peer transfer in the browser. This prototype has important network, memory and security limits described below.
 
-- TURN is not configured by default. STUN-only WebRTC cannot connect through every NAT/firewall. For production reliability, add a TURN provider and pass its credentials through environment variables.
-- The signaling service currently keeps peer/room state in process memory. Upstash Redis is listed in the architecture but is not wired into this first runnable prototype. Use one signaling instance until Redis-backed shared state is implemented.
-- The receiving side accumulates the file in memory as a Blob before saving. This is **not yet** the multi-gigabyte streaming-to-disk implementation from the master specification. Avoid very large files, especially on mobile.
-- This prototype sends one file at a time. Folder ZIP, transfer history, reconnect/resume, and production-grade security hardening are not included yet.
-- Android Share Target requires an installed Chromium-based PWA and a supported browser. iOS uses normal file selection instead.
-- Free hosting may sleep or cold-start. Transfer speed depends on devices and network conditions.
+## From room code to received file
 
-## Requirements
+```mermaid
+sequenceDiagram
+    actor Sender
+    participant A as Sender browser
+    participant S as WebSocket signaling
+    participant B as Receiver browser
+    actor Receiver
+    Sender->>A: Create room
+    A->>S: Join / create six-digit room
+    Receiver->>B: Enter room code
+    B->>S: Join room
+    S-->>A: Peer presence
+    A->>S: WebRTC offer and ICE
+    S->>B: Forward signaling messages
+    B->>S: Answer and ICE
+    S->>A: Forward signaling messages
+    A-->>B: Establish WebRTC data channel
+    Sender->>A: Select file
+    A-->>B: Offer file
+    Receiver->>B: Accept or decline
+    A-->>B: Transfer chunks directly
+    B->>B: Verify SHA-256 and offer download
+```
 
-- Node.js 20 or newer
-- npm 10 or newer (npm workspaces)
-- Chrome or Edge recommended for initial testing
+## Architecture
 
-## Run locally on Windows
+```mermaid
+flowchart LR
+    A[Sender browser] <-->|WebSocket: room and signaling| S[Node.js signaling service]
+    B[Receiver browser] <-->|WebSocket: room and signaling| S
+    A <-->|WebRTC DataChannel: file / text| B
+    S --> M[(In-memory peers and rooms)]
+    P[GitHub Pages] -. serves .-> A & B
+    R[Render] -. hosts .-> S
+```
 
-1. Extract this ZIP into your project folder, for example:
-   `C:\Users\Jagan\OneDrive\Desktop\New folder (2)\projects\Project-2`
-2. Open PowerShell in that folder.
-3. Install dependencies:
+The signaling server coordinates presence and WebRTC offer/answer/ICE messages; file bytes use the peer data channel rather than being uploaded to that server. Actual connectivity depends on browser and network conditions.
 
-   ```powershell
-   npm install
-   ```
+| Layer | Built with | Responsibility |
+| --- | --- | --- |
+| Interface | Next.js, TypeScript, Zustand | Pair devices, request transfer, show progress and save. |
+| Discovery & signaling | Node.js, Express, WebSocket, Zod | Ephemeral peers, room codes, presence, validation and basic rate limits. |
+| Transfer | WebRTC DataChannel | Peer-to-peer file chunks and text; accept/decline and SHA-256 verification. |
+| Delivery | GitHub Pages + Render | Static frontend and separately hosted signaling service. |
 
-4. Start both services:
+## The experience
 
-   ```powershell
-   npm run dev
-   ```
+| 01 · Connect | 02 · Pair | 03 · Send | 04 · Verify |
+| --- | --- | --- | --- |
+| Open the app on both devices | Share a six-digit room code | Choose a file or send text | Receiver accepts, checks the hash and saves |
 
-5. Open `http://localhost:3000`.
+The prototype also has best-effort same-public-IP radar and a PWA/Android Share Target scaffold. Radar is not true Wi-Fi subnet discovery; people behind the same public IP may not actually be nearby.
 
-The signaling health endpoint is `http://localhost:4001/health`.
+## Prototype boundaries
 
-## Test with two devices
+| Area | Current limitation |
+| --- | --- |
+| Connectivity | STUN is configured; no TURN by default, so some NAT/firewall combinations cannot connect. |
+| Scale | Room and peer state is in process memory; use a single signaling instance. Redis is not wired in. |
+| Large files | The receiver accumulates a Blob in memory before saving; multi-gigabyte streaming is not implemented. |
+| Transfers | One file at a time; folder ZIP, resume and transfer history are not implemented. |
+| Security | This is a prototype and needs further production hardening. Room codes should not be treated as strong identity. |
+| Platform | Share Target needs a compatible installed Chromium PWA; browser APIs and free-host cold starts affect the experience. |
 
-1. Run signaling + frontend on your PC.
-2. First validate locally using two browser profiles/tabs on the same PC at `http://localhost:3000`. Create a room in one and join from the other.
-3. For a phone-to-PC test, use an HTTPS frontend and WSS signaling URL. WebRTC/PWA APIs can be restricted on a phone when served from a plain `http://192.168.x.x` LAN address. Deploy the frontend to GitHub Pages and signaling to Render, then open the HTTPS URL on both devices.
-4. If you are experimenting with LAN access, set `NEXT_PUBLIC_SIGNALING_URL=ws://192.168.x.x:4001/ws` before starting/building and use the PC's LAN IP; this alone does not guarantee WebRTC will be available on a non-secure HTTP origin.
-5. On one device, connect and create a room. On the other, connect and join the displayed six-digit code. Select the other device, wait for the data channel to connect, choose a file and send. Accept on the receiver.
+## Run locally
 
-Windows Firewall may ask to allow Node.js on private networks. Allow it for your trusted Wi-Fi only. Do not expose the development server to public networks.
+Requires Node.js 20+, npm 10+ and a modern browser. From the repository root:
 
-## Environment variables
+```bash
+npm install
+npm run dev
+```
 
-Signaling (`apps/signaling/.env`): `PORT`, `IP_HASH_SALT`, `WEB_ORIGIN`.
+Open `http://localhost:3000` in two tabs or browser profiles. The signaling health endpoint is `http://localhost:4001/health`. Create a room in one tab, join in the other, establish the connection, select a file and accept it on the receiver.
 
-Frontend (`apps/web/.env.local`): `NEXT_PUBLIC_SIGNALING_URL`.
+For phone-to-PC testing, use an HTTPS frontend and WSS signaling; browsers may restrict WebRTC and PWA APIs on plain LAN HTTP. Set `NEXT_PUBLIC_SIGNALING_URL` for the frontend and `PORT`, `IP_HASH_SALT` and `WEB_ORIGIN` for signaling. Never commit secrets.
 
-Copy `.env.example` files and set deployment-specific values. Never commit secrets.
-
-## Checks
-
-```powershell
+```bash
 npm run typecheck
 npm run build
 ```
 
-## Deployment outline
+## Deployment path
 
-- Frontend: GitHub Actions builds a static Next.js export and publishes it to GitHub Pages at `https://jagankumarpatra.github.io/BeamDrop/`. In repository settings, set Pages' build and deployment source to **GitHub Actions**.
-- Signaling: deploy `apps/signaling` as a Node web service to Render. Build command: `npm install && npm run build -w @beamdrop/signaling`; start command: `npm run start -w @beamdrop/signaling`. Set `PORT` (Render supplies it), `IP_HASH_SALT`, and `WEB_ORIGIN` to `https://jagankumarpatra.github.io` so the Pages frontend can connect.
-- Set the repository Actions variable `NEXT_PUBLIC_SIGNALING_URL` to the signaling WebSocket URL (`wss://.../ws`) so the static frontend connects to the deployed service.
-- Use HTTPS/WSS in deployment. Add TURN before claiming broad cross-network reliability.
-- Current in-memory room state means use a single signaling instance; multiple instances require Redis-backed shared state and pub/sub.
+```mermaid
+flowchart LR
+    G[GitHub repository] --> CI[GitHub Actions: typecheck and build]
+    CI --> P[GitHub Pages: static Next.js frontend]
+    G --> R[Render: Node WebSocket signaling]
+    P -->|NEXT_PUBLIC_SIGNALING_URL| R
+```
 
-## CI
-
-GitHub Actions typechecks the project and builds the static site on pushes and pull requests. Successful pushes to `main` publish the Pages artifact; the production Pages URL remains stable across later pushes. GitHub Pages hosts the frontend only—the WebSocket signaling service must be deployed separately.
+Set GitHub Pages to deploy from Actions and configure the `NEXT_PUBLIC_SIGNALING_URL` Actions variable as the signaling `wss://.../ws` URL. On Render, configure `WEB_ORIGIN` and a private `IP_HASH_SALT`; Render supplies `PORT`. Build with `npm install && npm run build -w @beamdrop/signaling`, start with `npm run start -w @beamdrop/signaling`. Add TURN and shared state before claiming broad network reliability or multi-instance scaling.
